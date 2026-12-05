@@ -62,9 +62,11 @@ class ChatService(chat_pb2_grpc.ChatServiceServicer):
                                                    "streamer": streamer, "containerExp": containerExp,
                                                    "containerRes": containerRes})
         thread.start()
+
         while True:
             try:
                 token = next(streamer)
+
                 if not context.is_active():
                     cancel_event.set()
                     break

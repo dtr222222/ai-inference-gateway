@@ -27,8 +27,17 @@ type ChatResponse struct {
 // ChatHandler 每一个错误客户端和服务端两端都要记录到
 // 客户端模糊，服务端详尽
 
-func PrintErrorFrame(c *gin.Context, flusher http.Flusher, data string) {
-	jsonData, _ := json.Marshal(data)
+type ChatErrorFrame struct {
+	Err   string `json:"error"`
+	ReqID string `json:"req_id"`
+}
+
+func PrintErrorFrame(c *gin.Context, flusher http.Flusher, msg, reqId string) {
+	// 字段全为 string，Marshal 不会失败
+	jsonData, _ := json.Marshal(ChatErrorFrame{
+		Err:   msg,
+		ReqID: reqId,
+	})
 	fmt.Fprintf(c.Writer, "event: stream_error\ndata: %s\n\n", jsonData)
 	flusher.Flush()
 }
@@ -76,8 +85,8 @@ func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 
 			// 判断回复是否结束
 			if err == io.EOF {
-				slog.Error("io eof", "error", err)
-				PrintErrorFrame(c, flusher, "something goes wrong")
+				slog.Error("io eof", "error", err, "id", ReqID)
+				PrintErrorFrame(c, flusher, "internal", ReqID)
 				break
 			}
 
@@ -92,7 +101,7 @@ func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 			if err != nil {
 				// 这个得 slog 错误
 				slog.Error("something goes wrong", "id", ReqID, "error", err)
-				PrintErrorFrame(c, flusher, "something goes wrong")
+				PrintErrorFrame(c, flusher, "internal", ReqID)
 				break
 			}
 
