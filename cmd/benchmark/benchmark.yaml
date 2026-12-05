@@ -8,6 +8,7 @@ spec:
     spec:
       containers:
         - name: benchmark
-          image: benchmark-tool:v1.0.6
+          image: benchmark-tool:dev.12052026
           imagePullPolicy: IfNotPresent
+          args: ["-concurrency", "10", "-duration", "5m"]
       restartPolicy: Never
