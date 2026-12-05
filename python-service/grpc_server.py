@@ -112,7 +112,10 @@ def serve():
     # 比如 go 端发来十个并发请求，grpc 会分配这 10 个线程去分别执行stream chat函数
     server_options = [
         ("grpc.max_connection_age_ms", 60000),
-        ("grpc.max_connection_age_grace_ms", 30000),
+        # grace 只决定旧连接何时真正关闭，不影响 GOAWAY 何时发出（age 决定），
+        # 所以拉长它不拖慢扩容，只是给在跑的流更多时间。
+        # 依据：实测单流总延迟 P99 65s，grace 取 2 倍余量
+        ("grpc.max_connection_age_grace_ms", 120000),
     ]
 
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=2), options=server_options)

@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: python-container
-          image: ai-gateway-python:dev.11261458
+          image: ai-gateway-python:dev.12052046
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 50051
