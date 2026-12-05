@@ -2,6 +2,9 @@ package handler
 
 import (
 	chat "ai-inference-gateway/pb"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,8 +19,19 @@ type ChatRequest struct {
 	Prompt string `json:"prompt"`
 }
 
+type ChatResponse struct {
+	Token        string `json:"token"`
+	FinishReason string `json:"finish_reason"`
+}
+
 // ChatHandler 每一个错误客户端和服务端两端都要记录到
 // 客户端模糊，服务端详尽
+
+func PrintErrorFrame(c *gin.Context, flusher http.Flusher, data string) {
+	jsonData, _ := json.Marshal(data)
+	fmt.Fprintf(c.Writer, "event: stream_error\ndata: %s\n\n", jsonData)
+	flusher.Flush()
+}
 
 func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -45,15 +59,12 @@ func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 		flusher := c.Writer.(http.Flusher)
 
 		req := &chat.ChatRequest{
-			RequestId:    ReqID,
-			Prompt:       myRequest.Prompt,
-			MaxNewTokens: 50,
-			Temperature:  0,
+			RequestId: ReqID,
+			Prompt:    myRequest.Prompt,
 		}
 
 		streamer, err := client.StreamChat(c.Request.Context(), req)
 		if err != nil {
-			// 这里不知道该怎么描述错误
 			slog.Error("failed to receive the response", "error", err)
 			c.JSON(500, "")
 			return
@@ -65,28 +76,46 @@ func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 
 			// 判断回复是否结束
 			if err == io.EOF {
+				slog.Error("io eof", "error", err)
+				PrintErrorFrame(c, flusher, "something goes wrong")
 				break
 			}
 
-			// 处理网络或服务异常
+			// 处理客户端断开连接
+			if errors.Is(c.Request.Context().Err(), context.Canceled) {
+				// 客户主动断联
+				slog.Info("client server disconnected", "error", c.Request.Context().Err(), "id", ReqID)
+				break
+			}
+
+			// 处理 grpc 返回的错误
 			if err != nil {
-				slog.Error("error receiving stream form gRPC", "error", err)
-				break
-			}
-
-			// 处理 python 端返回的异常
-			if response.ErrorMsg != "" {
-				slog.Error("error message returned by python", "error", response.ErrorMsg)
+				// 这个得 slog 错误
+				slog.Error("something goes wrong", "id", ReqID, "error", err)
+				PrintErrorFrame(c, flusher, "something goes wrong")
 				break
 			}
 
 			// 构造 json 格式数据
-			data := fmt.Sprintf(`{"token": "%s", "is_finish": %t}`+"\n\n", response.Token, response.IsFinish)
+			chatResp := ChatResponse{
+				Token:        response.Token,
+				FinishReason: response.FinishReason,
+			}
+
+			// 通道、复杂类型以及函数的值无法被编码到 JSON 中。尝试将这些值编码会导致 Marshal 抛出 UnsupportedTypeError 错误。
+			jsonData, err := json.Marshal(chatResp)
+			if err != nil {
+				slog.Error("failed to marshal", "error", err)
+				break
+			}
+
+			// byte 数组可以直接被 Sprintf 打印
 			// 把消息推到前端
-			fmt.Fprintf(c.Writer, "data: %s", data)
+			fmt.Fprintf(c.Writer, "data: %s\n\n", jsonData)
 			flusher.Flush()
 
-			if response.IsFinish {
+			// finish_reason 非空代表这一帧是结束帧：stop(自然结束) / length(被 max_new_tokens 截断)
+			if response.FinishReason != "" {
 				break
 			}
 		}

@@ -24,17 +24,18 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\nchat.proto\x12\x04\x63hat\"^\n\x0b\x43hatRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12\x0e\n\x06prompt\x18\x02 \x01(\t\x12\x16\n\x0emax_new_tokens\x18\x03 \x01(\x05\x12\x13\n\x0btemperature\x18\x04 \x01(\x02\"W\n\x0c\x43hatResponse\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12\r\n\x05token\x18\x02 \x01(\t\x12\x11\n\tis_finish\x18\x03 \x01(\x08\x12\x11\n\terror_msg\x18\x04 \x01(\t2D\n\x0b\x43hatService\x12\x35\n\nStreamChat\x12\x11.chat.ChatRequest\x1a\x12.chat.ChatResponse0\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\nchat.proto\x12\x04\x63hat\"Z\n\x0b\x43hatRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12\x0e\n\x06prompt\x18\x02 \x01(\tJ\x04\x08\x03\x10\x04J\x04\x08\x04\x10\x05R\x0emax_new_tokensR\x0btemperature\"l\n\x0c\x43hatResponse\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12\r\n\x05token\x18\x02 \x01(\t\x12\x11\n\terror_msg\x18\x04 \x01(\t\x12\x15\n\rfinish_reason\x18\x05 \x01(\tJ\x04\x08\x03\x10\x04R\tis_finish2D\n\x0b\x43hatService\x12\x35\n\nStreamChat\x12\x11.chat.ChatRequest\x1a\x12.chat.ChatResponse0\x01\x42\x1eZ\x1c\x61i-inference-gateway/pb;chatb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'chat_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
-  DESCRIPTOR._loaded_options = None
+  _globals['DESCRIPTOR']._loaded_options = None
+  _globals['DESCRIPTOR']._serialized_options = b'Z\034ai-inference-gateway/pb;chat'
   _globals['_CHATREQUEST']._serialized_start=20
-  _globals['_CHATREQUEST']._serialized_end=114
-  _globals['_CHATRESPONSE']._serialized_start=116
-  _globals['_CHATRESPONSE']._serialized_end=203
-  _globals['_CHATSERVICE']._serialized_start=205
-  _globals['_CHATSERVICE']._serialized_end=273
+  _globals['_CHATREQUEST']._serialized_end=110
+  _globals['_CHATRESPONSE']._serialized_start=112
+  _globals['_CHATRESPONSE']._serialized_end=220
+  _globals['_CHATSERVICE']._serialized_start=222
+  _globals['_CHATSERVICE']._serialized_end=290
 # @@protoc_insertion_point(module_scope)

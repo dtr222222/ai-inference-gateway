@@ -43,11 +43,24 @@ class ChatService(chat_pb2_grpc.ChatServiceServicer):
         generation_kwargs = dict(
             **inputs,
             streamer=streamer,
-            max_new_tokens=request.max_new_tokens if request.max_new_tokens > 0 else 20,
-            stopping_criteria=[criteria]
+            max_new_tokens=50,
+            stopping_criteria=[criteria],
+            do_sample=True,
+            temperature=0.7,
         )
         # 这个 thread 会再开一个线程跑模型
-        thread = Thread(target=model.generate, kwargs=generation_kwargs)
+        containerExp = []
+        containerRes = []
+        def threadFunc(model, kwargs, streamer, containerExp, containerRes):
+            try:
+                containerRes.append(model.generate(**kwargs))
+            except Exception as e:
+                containerExp.append(e)
+                streamer.end()
+
+        thread = Thread(target=threadFunc, kwargs={"model": model, "kwargs": generation_kwargs,
+                                                   "streamer": streamer, "containerExp": containerExp,
+                                                   "containerRes": containerRes})
         thread.start()
         while True:
             try:
@@ -58,22 +71,49 @@ class ChatService(chat_pb2_grpc.ChatServiceServicer):
                 yield chat_pb2.ChatResponse(
                     request_id=request.request_id,
                     token=token,
-                    is_finish=False,
+                    finish_reason="",
                     error_msg=""
                 )
             except StopIteration:
+                # 保证返回值真的能够被写进去
+                '''
+                generate 内部生成完最后一个 token，往 streamer 队列里写入“结束”信号
+                主循环的 next(streamer) 立刻抛 StopIteration，跳出
+                与此同时，generate 才刚要把返回值返回到 threadFunc
+                threadFunc 才执行 containerRes.append(model.generate(**kwargs))
+                '''
+                thread.join()
+
+                # 先分流：异常时 containerRes 一定是空的，必须先判断
+                if len(containerExp) != 0:
+                    context.abort(grpc.StatusCode.INTERNAL, str(containerExp[0]))
+
+                # 判断是自然结束还是撞了 max_new_tokens
+                eos = model.generation_config.eos_token_id
+                if isinstance(eos, int):
+                    eos = [eos]
+
+                last_token = containerRes[0][-1][-1]
+                finish_reason = "stop" if last_token in eos else "length"
+
                 yield chat_pb2.ChatResponse(
                     request_id=request.request_id,
                     token="",
-                    is_finish=True,
+                    finish_reason=finish_reason,
                     error_msg=""
                 )
                 break
 
+
 def serve():
     # grpc.server 用来创建 gRPC服务器实例， 线性池：futures.ThreadPoolExecutor(max_workers=10)，总共准备了10个线程
     # 比如 go 端发来十个并发请求，grpc 会分配这 10 个线程去分别执行stream chat函数
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+    server_options = [
+        ("grpc.max_connection_age_ms", 60000),
+        ("grpc.max_connection_age_grace_ms", 30000),
+    ]
+
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2), options=server_options)
     # 这个函数的作用是绑定，以后收到的请求都交给类里的 StreamChat方法处理
     chat_pb2_grpc.add_ChatServiceServicer_to_server(ChatService(), server)
     # 绑定端口，这里的 insecure表示不加密（明文传输），但之后必须得改

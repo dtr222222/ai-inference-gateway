@@ -22,12 +22,9 @@ const (
 )
 
 type ChatRequest struct {
-	state        protoimpl.MessageState `protogen:"open.v1"`
-	RequestId    string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Prompt       string                 `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	MaxNewTokens int32                  `protobuf:"varint,3,opt,name=max_new_tokens,json=maxNewTokens,proto3" json:"max_new_tokens,omitempty"`
-	// 控制模型的概率分布，调整“脑洞”的大小
-	Temperature   float32 `protobuf:"fixed32,4,opt,name=temperature,proto3" json:"temperature,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Prompt        string                 `protobuf:"bytes,2,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -76,26 +73,12 @@ func (x *ChatRequest) GetPrompt() string {
 	return ""
 }
 
-func (x *ChatRequest) GetMaxNewTokens() int32 {
-	if x != nil {
-		return x.MaxNewTokens
-	}
-	return 0
-}
-
-func (x *ChatRequest) GetTemperature() float32 {
-	if x != nil {
-		return x.Temperature
-	}
-	return 0
-}
-
 type ChatResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	Token         string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
-	IsFinish      bool                   `protobuf:"varint,3,opt,name=is_finish,json=isFinish,proto3" json:"is_finish,omitempty"`
 	ErrorMsg      string                 `protobuf:"bytes,4,opt,name=error_msg,json=errorMsg,proto3" json:"error_msg,omitempty"`
+	FinishReason  string                 `protobuf:"bytes,5,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -144,16 +127,16 @@ func (x *ChatResponse) GetToken() string {
 	return ""
 }
 
-func (x *ChatResponse) GetIsFinish() bool {
-	if x != nil {
-		return x.IsFinish
-	}
-	return false
-}
-
 func (x *ChatResponse) GetErrorMsg() string {
 	if x != nil {
 		return x.ErrorMsg
+	}
+	return ""
+}
+
+func (x *ChatResponse) GetFinishReason() string {
+	if x != nil {
+		return x.FinishReason
 	}
 	return ""
 }
@@ -163,19 +146,17 @@ var File_chat_proto protoreflect.FileDescriptor
 const file_chat_proto_rawDesc = "" +
 	"\n" +
 	"\n" +
-	"chat.proto\x12\x04chat\"\x8c\x01\n" +
+	"chat.proto\x12\x04chat\"m\n" +
 	"\vChatRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x16\n" +
-	"\x06prompt\x18\x02 \x01(\tR\x06prompt\x12$\n" +
-	"\x0emax_new_tokens\x18\x03 \x01(\x05R\fmaxNewTokens\x12 \n" +
-	"\vtemperature\x18\x04 \x01(\x02R\vtemperature\"}\n" +
+	"\x06prompt\x18\x02 \x01(\tR\x06promptJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x0emax_new_tokensR\vtemperature\"\x96\x01\n" +
 	"\fChatResponse\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x1b\n" +
-	"\tis_finish\x18\x03 \x01(\bR\bisFinish\x12\x1b\n" +
-	"\terror_msg\x18\x04 \x01(\tR\berrorMsg2D\n" +
+	"\terror_msg\x18\x04 \x01(\tR\berrorMsg\x12#\n" +
+	"\rfinish_reason\x18\x05 \x01(\tR\ffinishReasonJ\x04\b\x03\x10\x04R\tis_finish2D\n" +
 	"\vChatService\x125\n" +
 	"\n" +
 	"StreamChat\x12\x11.chat.ChatRequest\x1a\x12.chat.ChatResponse0\x01B\x1eZ\x1cai-inference-gateway/pb;chatb\x06proto3"

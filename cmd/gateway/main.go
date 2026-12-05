@@ -39,14 +39,15 @@ func main() {
 	rawRate := os.Getenv("RATE")
 	rawWindow := os.Getenv("WINDOW")
 	redisAddr := os.Getenv("REDIS_ADDR")
+	url := os.Getenv("URL")
 
 	volume, errVolume := strconv.Atoi(rawVolume)
 	rate, errRate := strconv.Atoi(rawRate)
 	window, errWindow := strconv.Atoi(rawWindow)
-	if errVolume != nil || errRate != nil || errWindow != nil || redisAddr == "" {
+	if errVolume != nil || errRate != nil || errWindow != nil || redisAddr == "" || url == "" {
 		slog.Error("getting environmental variables failed", "errVolume", errVolume,
 			"errRate", errRate, "errWindow", errWindow, "errRedisAddr", "fail to load redis address")
-		volume, rate, window, redisAddr = 100, 20, 120, "localhost:6379"
+		volume, rate, window, redisAddr, url = 100, 20, 120, "localhost:6379", "localhost:50051"
 	}
 
 	// 初始化 metrics
@@ -62,7 +63,7 @@ func main() {
 	})
 
 	// 建立与 grpc的连接，最后的参数表明是明文通信
-	conn, err := grpc.NewClient("dns:///python-service:50051",
+	conn, err := grpc.NewClient(url,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(`{"loadBalancingPolicy":"round_robin"}`))
 	if err != nil {
@@ -79,13 +80,14 @@ func main() {
 	// gin 框架
 	router := gin.New()
 	// 加入中间件
-	// 注意这里的 recovery 中间件要放在最后面，
 	// 同时 slog 和 metrics 的中间件在 next 后要加 defer func(), 确保日志记录能被打印出来
+
+	// 这里做出了一些取舍，用几乎不可能炸的中间件的 panic 来换取每次 panic 都能有日志
 	router.Use(middleware.ShutdownMiddleware(&isShuttingDown))
 	router.Use(middleware.SlogMiddleware())
 	router.Use(middleware.MetricsMiddleware())
-	router.Use(middleware.RateLimitBucketMiddleWare(rdb, volume, rate, window))
 	router.Use(middleware.RecoveryMiddleware())
+	router.Use(middleware.RateLimitBucketMiddleWare(rdb, volume, rate, window))
 
 	{
 		api := router.Group("/api")
