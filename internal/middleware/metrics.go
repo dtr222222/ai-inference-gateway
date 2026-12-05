@@ -35,12 +35,8 @@ func MetricsMiddleware() gin.HandlerFunc {
 			method := c.Request.Method
 			status := strconv.Itoa(c.Writer.Status())
 
-			// NOTE: duration has no "status" label (see metrics.go). You can't
-			// compute p99 for 5xx separately -- the exact case you care most about.
 			metrics.RecordRequest(method, path, status)
-			// latency.Seconds() is correct: Prometheus histograms expect float64 seconds.
-			// (Contrast with SlogMiddleware which logs latency.String() -- inconsistent.)
-			metrics.ObserveDuration(method, path, latency.Seconds())
+			metrics.ObserveDuration(method, path, status, latency.Seconds())
 		}()
 
 		c.Next()

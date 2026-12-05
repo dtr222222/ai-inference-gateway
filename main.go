@@ -24,10 +24,8 @@ func main() {
 	client := chat.NewChatServiceClient(conn)
 
 	req := &chat.ChatRequest{
-		RequestId:    "test001",
-		Prompt:       "写一首关于思念的诗",
-		MaxNewTokens: 200,
-		Temperature:  1,
+		RequestId: "test001",
+		Prompt:    "写一首关于思念的诗",
 	}
 
 	stream, err := client.StreamChat(context.Background(), req)
