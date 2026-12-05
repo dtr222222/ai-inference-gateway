@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: go-container
-          image: ai-gateway-go:dev.11260904
+          image: ai-gateway-go:dev.12052020
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

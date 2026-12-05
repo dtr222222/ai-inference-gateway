@@ -26,7 +26,7 @@ func Init() {
 	httpRequestDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "http_request_duration_seconds",
 		Help:    "HTTP request latency in seconds",
-		Buckets: []float64{0.01, 0.05, 0.1, 0.5, 1, 2, 5}},
+		Buckets: []float64{0.5, 1, 5, 10, 15, 20, 25, 30, 40, 60, 90}},
 		[]string{"method", "path", "status"})
 	prometheus.MustRegister(httpRequestDuration)
 }
