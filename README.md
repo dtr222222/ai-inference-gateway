@@ -1,166 +1,292 @@
 # AI Inference Gateway
 
 [![CI/CD](https://github.com/dtr222222/ai-inference-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/dtr222222/ai-inference-gateway/actions/workflows/ci.yml)
-[![Go Version](https://img.shields.io/badge/Go-1.21+-00ADD8?style=flat-square&logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.27+-00ADD8?style=flat-square&logo=go)](https://go.dev/)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python)](https://www.python.org/)
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-v1.28+-326CE5?style=flat-square&logo=kubernetes)](https://kubernetes.io/)
 [![Redis](https://img.shields.io/badge/Redis-7.0-DC382D?style=flat-square&logo=redis)](https://redis.io/)
 
-基于 Go (Gin) 与 Python (FastAPI) 构建的**异构大模型推理网关**。本项目采用纯云原生架构，内置**动态批处理**、**分布式令牌桶限流**、**全链路分布式追踪**与**细粒度可观测性**。为底层脆弱的 LLM 服务提供企业级的流量调度与安全兜底。
+基于 **Go (Gin) + Python (gRPC)** 的异构大模型推理网关。Go 侧作为控制面负责限流、观测与协议转换，Python 侧作为数据面执行模型推理，两者通过 gRPC server-streaming 通信，网关将 gRPC 流转译为浏览器可直接消费的 SSE。目标是为底层脆弱、昂贵、启动缓慢的 LLM 服务提供流量调度与故障隔离。
 
 ## 📖 目录
+
 - [核心特性](#-核心特性)
 - [系统架构](#-系统架构)
-- [性能压测与收益](#-性能压测与收益)
-- [云原生部署指南](#-云原生部署指南)
+- [流式协议约定](#-流式协议约定)
+- [可观测性](#-可观测性)
+- [云原生部署](#-云原生部署)
 - [API 文档](#-api-文档)
-- [工程设计亮点](#-工程设计亮点)
+- [设计决策](#-设计决策)
+- [本地开发](#-本地开发)
+- [已知限制](#-已知限制)
 
 ---
 
 ## ✨ 核心特性
 
-- **异构微服务架构**：Go 作为高并发控制面（网关），Python 作为纯数据面（模型推理），通过 K8s Service 高效通信。
-- **动态批处理 (Dynamic Batching)**：网关以 `100ms` 为时间窗口，将并发请求打包成 Batch（单批上限 50）发送给模型，大幅提升后端吞吐量，防止模型 OOM。
-- **分布式令牌桶限流**：基于 Redis + Lua 脚本实现原子性的令牌桶算法。支持突发流量控制，并在 Redis 故障时执行 Fail-Open 降级策略，防止系统雪崩。
-- **K8s 弹性伸缩 (HPA)**：基于 CPU 指标动态扩缩容 Python 推理节点；通过优雅停机（Graceful Shutdown）与健康探针（Probes）实现滚动更新零中断。
-- **全链路分布式追踪**：基于 UUID 实现跨语言追踪。Go 网关生成 `Request-ID` 透传至 Python，结果返回时进行**严格的反向 ID 对账**，确保结果零错乱。
-- **细粒度可观测性**：集成 Prometheus 与 Grafana，监控网关 QPS、延迟、排队积压数、批处理大小，以及 `job_outcome`（delivered/timeout/cancelled/orphaned）。
+- **双协议流式链路**：Python 侧用 gRPC server-streaming 逐 token 推送，Go 网关将其转译为 `text/event-stream`。相比 HTTP + JSON 轮询，省掉了跨语言的序列化开销和缓冲层，token 到达即可下发。
+- **流式结束语义**：每一帧都带 `finish_reason`，取值为 `stop`（模型自然收尾）或 `length`（撞上服务端 `max_new_tokens` 上限）。客户端可以据此区分「答完了」和「被截断了」，而不是只拿到一个含义模糊的 `is_finish: true`。
+- **流中错误隔离**：流式响应一旦开始写就再也改不了 HTTP 状态码，因此错误通过自定义 SSE 事件 `stream_error` 下发，而不是让客户端面对一个突然断掉的连接。
+- **分布式令牌桶限流**：基于 Redis + Lua 实现原子性的令牌桶，惰性补充令牌。Redis 故障或 200ms 内无响应时执行 **Fail-Open**（放行），避免限流器成为单点。
+- **HPA 感知的 gRPC 负载均衡**：Python 侧使用 Headless Service + `round_robin`，配合 `max_connection_age` 强制连接轮换，解决「HPA 扩容出的新 Pod 拿不到流量」的问题。
+- **零中断发布**：`startupProbe` 为模型加载预留 600s；优雅停机时先置为不健康、等待路由表更新、再释放连接。
+- **细粒度可观测性**：Prometheus 指标带 `status` 标签，成功与失败的延迟分布可以分别计算。
 
 ---
 
 ## 🏗️ 系统架构
 
 ```mermaid
-graph TD
-    Client([客户端 Client])
-    SVC_GW[Service: go-service]
-    
-    subgraph K8s_Cluster [Kubernetes 集群]
-        SVC_GW -->|路由转发| ChatHandler
-        
-        subgraph Go_Gateway_Pod [Go 网关 Pod]
-            RedisMW[Redis Limit Middleware]
-            ChatHandler[ChatHandler: 并发等待]
-            JobQueue[(JobQueue: 容量 1000)]
-            Batcher[StartBatcher: 100ms 攒批]
-            
-            RedisMW -->|校验令牌| ChatHandler
-            ChatHandler -->|1. 投递 Job| JobQueue
-            JobQueue -->|2. 非阻塞拉取| Batcher
+graph LR
+    Client([客户端])
+
+    subgraph K8s["Kubernetes 集群"]
+        SVC_GW["Service: go-service<br/>LoadBalancer :8080"]
+
+        subgraph GoPod["Go 网关 Pod"]
+            MW["中间件链<br/>Shutdown → Slog → Metrics → Recovery → RateLimit"]
+            Handler["ChatHandler<br/>gRPC → SSE 转译"]
         end
-        
-        RedisPod[(Redis Pod)]
-        RedisMW -->|执行 Lua 脚本| RedisPod
-        
-        Batcher -->|3. HTTP POST 批量请求| SVC_PY[Service: python-service]
-        
-        subgraph Python_Pod [Python 推理 Pod]
-            FastAPI[FastAPI 服务] --> Model((HuggingFace 模型))
+
+        subgraph PyPods["Python 推理 Pod (HPA 2~3)"]
+            Py1["grpc_server<br/>:50051"]
+            Py2["grpc_server<br/>:50051"]
         end
-        SVC_PY --> FastAPI
-        
-        HPA[HPA Controller] -.->|弹性伸缩| Python_Pod
-        Prometheus[Prometheus Pod] -.->|抓取指标| SVC_GW
-        Grafana[Grafana Pod] -.->|数据源| Prometheus
+
+        Headless["Service: python-service<br/>Headless, clusterIP: None"]
+        RedisPod[("Redis")]
     end
 
-    Client -->|POST /api/chat| SVC_GW
-    Batcher -->|4. 结果塞回 ResultChan| ChatHandler
-    ChatHandler -->|5. HTTP 响应| Client
+    Client -->|"POST /api/chat"| SVC_GW
+    SVC_GW --> MW --> Handler
+    Handler -->|"gRPC stream"| Headless
+    Headless -.->|"DNS 返回全部 Pod IP"| Py1
+    Headless -.-> Py2
+    MW -->|"Lua 令牌桶"| RedisPod
+    Py1 -->|"SSE 逐帧回传"| Handler
 ```
 
----
+关键点：
 
-## 📊 性能压测与收益
-
-为了验证网关架构的有效性，我们使用 `hey` 压测工具进行了对比测试（本地 Docker 环境，50 并发，总计 300 个请求）。
-
-| 架构演进阶段 | 配置参数 | 成功响应 (200) | 被拦截/超时 (429/504) | 平均延迟 (Avg) | 网关 QPS | 核心评价 |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **1. 裸奔直连模型** | 无网关保护 | 290 | 10 (504超时) | 10.75s | 4.3 | 模型被打爆，长尾延迟极高 |
-| **2. 仅开动态批处理** | 无流量控制 | 300 | 0 | 6.00s | 8.33 | 吞吐翻倍，长尾稳定，但流量无上限 |
-| **3. 开启 Redis 令牌桶 (严控)** | Vol=10, Rate=1 | 9 | **291 (429)** | **0.035s** | **252.7** | **限流器瞬间拦截 97% 流量，网关极速响应，绝对保护后端** |
-| **4. 开启 Redis 令牌桶 (放宽)** | Vol=50, Rate=20 | 296 | 4 (429) | 6.90s | 7.14 | 阈值放宽后，绝大部分流量放行，系统进入平稳排队处理 |
-
-> **结论**：
-> 1. 对比阶段 1 与 2，动态批处理将模型吞吐量提升近 1 倍，并消除了超时错误。
-> 2. 对比阶段 3 与 4，展示了限流器参数对系统的决定性影响。在严格限流下（阶段 3），网关能在 3 毫秒内拦截 97% 的突发流量，将 QPS 拉高到 252，避免后端被击穿；在放宽限流下（阶段 4），大量请求被放行，系统平稳排队，延迟回归到 6.9 秒。**这证明了 Redis 令牌桶在保护后端算力上的巨大价值。**
+- `python-service` 是 **Headless Service**（`clusterIP: None`），DNS 查询返回所有就绪 Pod 的 IP，gRPC 的 `dns:///` resolver 才能看到全部端点。
+- Go 侧配置 `loadBalancingPolicy: round_robin`，每个 Pod 对应一个 SubConn，请求在连接级别轮询。
+- 中间件顺序是刻意排的，理由见[设计决策](#-设计决策)。
 
 ---
 
-## 🚀 云原生部署指南
+## 📡 流式协议约定
+
+请求与响应都是流，协议细节比一个 JSON 结构重要得多。三种帧形态：
+
+**① 正常 token 帧**
+
+```
+data: {"token":"Hello","finish_reason":""}
+```
+
+`finish_reason` 为空表示流还没结束，客户端应继续读。
+
+**② 结束帧**
+
+```
+data: {"token":"","finish_reason":"stop"}
+```
+
+| 值 | 含义 |
+|---|---|
+| `stop` | 模型输出了结束符，正常收尾 |
+| `length` | 生成被服务端 `max_new_tokens` 截断 |
+
+**③ 错误帧**
+
+```
+event: stream_error
+data: "something goes wrong"
+```
+
+`event: stream_error` 是自定义事件名。**不能用 `event: error`**——`EventSource` 内置的同名事件会在连接异常时自动触发，客户端无法区分「服务端报告的错误」和「浏览器自己的重连信号」。
+
+---
+
+## 📊 可观测性
+
+| 指标 | 类型 | 标签 |
+|---|---|---|
+| `http_requests_total` | Counter | `method`, `path`, `status` |
+| `http_request_duration_seconds` | Histogram | `method`, `path`, `status` |
+
+`status` 标签是必须的：没有它，成功请求和 429 被拒请求的延迟会混进同一个直方图。限流拒绝是在几毫秒内返回的，而真实推理要几十秒，混在一起算 P99 只会得到一个毫无意义的数字。
+
+按状态码分组的 P99：
+
+```promql
+histogram_quantile(0.99,
+  sum by (le, status) (rate(http_request_duration_seconds_bucket[5m]))
+)
+```
+
+**注意指标基数**：`path` 用的是路由模板而不是真实 URL，否则每个不同的 URL 都会生成一组新的时间序列。
+
+---
+
+## 🚀 云原生部署
 
 ### 前置要求
-- 安装并启动 Docker Desktop（开启自带的 Kubernetes 集群）。
-- 已安装 `kubectl` 命令行工具。
 
-### 一键部署
+- Docker Desktop（启用内置 Kubernetes）
+- `kubectl`
+
+### 构建镜像
 
 ```bash
-# 克隆项目
-git clone https://github.com/你的用户名/ai-inference-gateway.git
-cd ai-inference-gateway
+docker build -t ai-gateway-go:dev.$(date +%m%d%H%M) .
+docker build -t ai-gateway-python:dev.$(date +%m%d%H%M) -f python-service/Dockerfile python-service/
+```
 
-# 应用所有 K8s 资源清单 (Deployment, Service, ConfigMap, PVC, HPA)
+模型权重不打进镜像，通过 `HF_ENDPOINT` 从镜像源拉取，避免镜像膨胀到 GB 级。
+
+### 部署
+
+```bash
 kubectl apply -f k8s-manifests/
 ```
 
-### 验证状态
+### 验证
+
 ```bash
 kubectl get pods,svc,hpa
 ```
-服务启动后，各组件的访问地址如下：
-- **Go 网关 API**: `http://localhost:8080`
-- **Prometheus 面板**: `http://localhost:9090`
-- **Grafana 监控大屏**: `http://localhost:3000` (账号/密码: `admin`)
+
+| 组件 | 地址 |
+|---|---|
+| Go 网关 API | `http://localhost:8080` |
+| Prometheus | `http://localhost:9090` |
+| Grafana | `http://localhost:3000`（admin） |
 
 ---
 
 ## 📡 API 文档
 
-### 发起推理请求
-**POST** `/api/chat`
+### POST `/api/chat`
 
-**Request Body:**
+**请求**
+
 ```json
-{
-  "prompt": "Hello, I am a Go developer"
-}
+{ "prompt": "Hello, I am a Go developer" }
 ```
 
-**Response (200 OK):**
-```json
-{
-  "reply": "Hello, I am a Go developer and I am working on an AI gateway..."
-}
+**响应**：`Content-Type: text/event-stream`，逐帧下发，格式见[流式协议约定](#-流式协议约定)。
+
+```bash
+curl -N -X POST http://localhost:8080/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"Hi"}'
 ```
 
-**错误响应:**
-- `400 Bad Request`: 请求 JSON 格式错误。
-- `429 Too Many Requests`: 触发分布式限流，请求被拒绝。
-- `502 Bad Gateway`: 下游模型服务异常或跨语言 ID 对账失败。
-- `504 Gateway Timeout`: 模型处理超时（触发网关熔断）。
+`-N` 必须加，否则 curl 会缓冲输出，你会误以为流是最后一次性返回的。
+
+**错误响应**
+
+| 状态码 | 场景 |
+|---|---|
+| 400 | 请求体不是合法 JSON |
+| 429 | 触发令牌桶限流 |
+| 500 | gRPC 连接建立失败（流尚未开始） |
+
+流开始之后的错误不再改状态码，改为下发 `stream_error` 事件。
 
 ---
 
-## 🧠 工程设计亮点
+## 🧠 设计决策
 
-### 1. 为什么使用动态批处理？
-直接对模型发起并发请求会导致极高的上下文切换开销。本项目在 Go 网关层利用 `select` 和 `time.Ticker` 实现了非阻塞的攒批引擎，每 `100ms` 将排队的请求拼装成数组发送给 Python，大幅提升吞吐。
+### 1. `finish_reason` 为什么不能靠长度推断
 
-### 2. Redis + Lua 令牌桶限流的原子性
-利用 Redis 单线程执行 Lua 脚本的原子性，完美解决了 `INCR` 和 `EXPIRE` 分离执行的并发竞态问题。采用惰性生成令牌算法，通过计算时间差动态补充令牌，实现削峰填谷。
-*降级策略*：当 Redis 故障时，触发 200ms 超时并执行 `Fail-Open` 策略，防止因限流器崩溃导致网关整体不可用。
+直觉做法是「生成长度 == `max_new_tokens` 就说明被截断了」。这个判断会误报：模型可能恰好在第 N 个 token 输出了结束符，长度刚好用满上限——这是自然结束，不是截断。
 
-### 3. 跨语言链路的“反向对账”
-模型采用批量处理。为了防止网络乱序或模型漏包，网关在结果分发前进行严格的 `RequestID` 校验。若 Python 返回的 ID 与 Go 侧的 ID 不匹配，网关直接抛弃结果，以 `502` 快速失败，杜绝脏数据返给用户。
+唯一可靠的判据是**看最后一个 token 是不是结束符**。而且结束符不止一个：
 
-### 4. K8s 环境下的零中断发布
-*   **Probes**：使用 `startupProbe` 给 Python 模型加载留足时间；使用 `readinessProbe` 避免新 Pod 未就绪时分配流量。
-*   **Graceful Shutdown**：收到 `SIGTERM` 后，网关通过 `atomic.Bool` 拦截并 503 拒绝新请求，`Sleep` 5 秒等待 K8s 路由表更新，最后安全释放所有 HTTP 与 Redis 连接。
+```json
+"eos_token_id": [151645, 151643]
+```
+
+151645 是 `<|im_end|>`（对话模板结束标记），151643 是 `<|endoftext|>`（预训练文本结束符）。`generate` 认为任意一个出现都算结束，所以判断时必须查列表，而且数据源要用 `model.generation_config.eos_token_id` 而不是 `tokenizer.eos_token_id`——后者通常只返回其中一个。
+
+### 2. 为什么 Recovery 要放在限流之前
+
+`Recovery` 的位置决定了两个东西：panic 能不能被捕获，以及日志能不能记录到真实状态码。
+
+中间件是洋葱模型，`defer` 按注册顺序**逆序**执行。如果把 `Recovery` 放在 `RateLimit` 之后：`RateLimit` 里抛出的 panic 确实会被捕获，但如果 `Slog` 在 `Recovery` 外层，它读到 `c.Writer.Status()` 时还是 `200`——因为此时还没人写过状态码。日志会记下一条「200，正常」，然后请求炸了。
+
+取舍是：放到 `Slog` 和 `Metrics` 之后、`RateLimit` 之前。代价是这两个中间件自身的 panic 无法被记录，但它们只做日志和计数，几乎不可能炸；换来的是所有业务逻辑 panic 都有带正确状态码的日志。
+
+### 3. gRPC 端口的探针为什么用 `tcpSocket`
+
+`httpGet` 探针发的是普通 HTTP 请求，而 50051 端口跑的是 gRPC——HTTP 文本探针打上去，服务端解析不了，探针会挂起或误报失败。`tcpSocket` 只做三次握手，判断「端口是否在监听」，与上层协议无关。
+
+另外 `startupProbe` 的 `failureThreshold: 60 × periodSeconds: 10` = 600s，是给 CPU 推理环境的模型加载留的余量。这个值决定了 Pod 什么时候进入 Endpoints——设小了，Pod 会在模型还没加载完时就开始接流量。
+
+### 4. HPA 扩容出的 Pod 为什么拿不到流量
+
+gRPC-Go 的 DNS resolver 是**拉模式**：解析结果缓存在 SubConn 里，只在连接失败时才触发 `ResolveNow()`，且有 `MinResolutionInterval = 30s` 的下限。这意味着一条已经建立好的长连接会一直待在某个 Pod 上，新扩容出来的 Pod 没有连接指向它，CPU 一直是空的。
+
+解法是让连接**主动老化**：
+
+```python
+("grpc.max_connection_age_ms", 60000),
+("grpc.max_connection_age_grace_ms", 30000),
+```
+
+服务端在连接满 60s 后发 GOAWAY，客户端收到后关闭该连接（宽限期 30s 内完成在途 RPC），重新解析 DNS，新 Pod 才有机会被选中。
+
+### 5. 限流的 Fail-Open
+
+Redis 不可用时放行而不是拒绝。理由是：限流是**保护后端**的手段，不是业务功能。限流器自己挂掉时，正确的选择是降级为「不限流」并打出告警日志，而不是把整个网关变成不可用。反过来，如果这是计费或配额系统，就应该 Fail-Close——取舍取决于限流的目的。
+
+---
+
+## 🔧 本地开发
+
+### 调试流程
+
+```bash
+# 改代码 → 重新构建 → 递增 tag → apply
+docker build -t ai-gateway-go:dev.$(date +%m%d%H%M) .
+kubectl set image deployment/go-deployment go-container=ai-gateway-go:dev.$(date +%m%d%H%M)
+```
+
+`imagePullPolicy: IfNotPresent` + 每次换新 tag，避免 kubelet 用缓存的旧镜像。
+
+### 常见坑
+
+**本地 8080 被集群的 Service 占用。** `go-service` 是 `LoadBalancer`，Docker Desktop 会在宿主机上监听 8080 并转发到集群。此时本地 `go run ./cmd/gateway` 虽然显示在监听，但请求实际打到了集群里的旧 Pod（症状：响应字段名和本地代码不一致）。
+
+```bash
+kubectl delete svc go-service                      # 释放 8080
+kubectl apply -f k8s-manifests/go-app.yaml         # 用完恢复
+```
+
+**PowerShell 传 JSON 给 curl 会吃掉引号。** 改用文件：
+
+```powershell
+'{"prompt":"Hi"}' | Out-File body.json -Encoding ascii -NoNewline
+curl.exe -N -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" --data-binary "@body.json"
+```
+
+必须是 `-Encoding ascii`，PowerShell 5.1 的 `utf8` 会写 BOM，那个不可见字节会让服务端 JSON 解析失败，报一个看不出原因的 400。
+
+---
+
+## ⚠️ 已知限制
+
+- **推理跑在 CPU 上**，单次请求首字延迟约 19s、完整回复约 33s。架构层面的优化（连接轮换、限流、探针）已经生效，但数据面的绝对延迟受限于硬件。
+- **无鉴权**，`/api/chat` 对集群内外都开放。
+- **gRPC 明文传输**（`insecure`），仅适用于可信内网。
+- **不做批处理**：当前是一请求一线程一 `generate`，并发能力受 Python 线程池（`max_workers=2`）和 GIL 限制。
+- **`max_new_tokens` 不可由客户端指定**，服务端固定 50。这是有意的资源保护：允许客户端决定生成长度等于把 GPU 时长交给调用方。
+- **限流维度是客户端 IP**，NAT 后的场景会误伤。
 
 ---
 
 ## 📄 License
+
 [MIT](https://choosealicense.com/licenses/mit/)

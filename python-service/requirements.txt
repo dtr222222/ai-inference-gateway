@@ -1,7 +1,6 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.6.0
-transformers==4.44.2
-uvicorn[standard]==0.24.0
-numpy<2
-grpcio
-grpcio-tools
+torch==2.15.0
+transformers==5.44.1
+numpy==2.4.6
+grpcio==1.85.1
+grpcio-tools==1.85.1
