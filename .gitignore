@@ -4,3 +4,6 @@
 __pycache__/
 .idea/
 .playground/
+
+# 模型权重（954MB），不进版本库，部署时单独挂载或构建进镜像
+python-service/qwen-model/

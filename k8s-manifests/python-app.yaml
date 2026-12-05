@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: python-deployment
 spec:
-  replicas: 3
+  replicas: 2
   selector:
     matchLabels:
       app: python-app
@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: python-container
-          image: ai-gateway-python:v1.0.6
+          image: ai-gateway-python:dev.11261458
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 50051

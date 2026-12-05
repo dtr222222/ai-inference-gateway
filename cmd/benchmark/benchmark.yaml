@@ -8,6 +8,6 @@ spec:
     spec:
       containers:
         - name: benchmark
-          image: benchmark-tool:v1.0.4
+          image: benchmark-tool:v1.0.6
           imagePullPolicy: IfNotPresent
       restartPolicy: Never
