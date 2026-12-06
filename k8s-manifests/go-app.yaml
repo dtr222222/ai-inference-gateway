@@ -15,7 +15,7 @@ spec:
       terminationGracePeriodSeconds: 40
       containers:
         - name: go-container
-          image: ai-gateway-go:dev.12062242
+          image: ghcr.io/dtr222222/ai-inference-gateway/go-gateway:sha-cfa9efd
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080

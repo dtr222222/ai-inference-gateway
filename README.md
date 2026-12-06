@@ -194,12 +194,28 @@ rpc error: code = Unavailable desc = max connection age
 
 ### 构建镜像
 
+**网关镜像由 CI 构建。** push 到 `main` 后 workflow 会跑测试并推送
+`ghcr.io/<owner>/<repo>/go-gateway:sha-<commit>`，`k8s-manifests/go-app.yaml`
+引用的就是这个 tag，所以部署前需要先等 CI 通过。
+
+**推理服务镜像本地构建**，不进 CI：
+
 ```bash
-docker build -t ai-gateway-go:dev.$(date +%m%d%H%M) .
 docker build -t ai-gateway-python:dev.$(date +%m%d%H%M) -f python-service/Dockerfile python-service/
 ```
 
-模型权重不打进镜像，通过 `HF_ENDPOINT` 从镜像源拉取，避免镜像膨胀到 GB 级。
+它进不了 CI，因为构建上下文需要 954MB 模型权重（`python-service/qwen-model/`），
+该目录不进版本库，checkout 后不存在，`Dockerfile` 里的 `COPY qwen-model` 会失败。
+模型是直接打进镜像的，所以这个镜像约 3.4GB。它更新频率低，本地构建后用
+`python-app.yaml` 里的本地 tag 直接引用即可——Docker Desktop 的 k8s 与 Docker
+共享镜像存储，不需要推送到 registry。
+
+**本地调试网关**时用临时 tag 覆盖，`apply` 一次就会还原成 CI 的 tag：
+
+```bash
+docker build -t ai-gateway-go:dev.$(date +%m%d%H%M) .
+kubectl set image deploy/go-deployment go-container=ai-gateway-go:dev.xxxxxxx
+```
 
 ### 部署
 
