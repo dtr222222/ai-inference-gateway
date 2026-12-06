@@ -53,12 +53,8 @@ jobs:
           # 镜像地址：ghcr.io/你的GitHub用户名/ai-inference-gateway/go-gateway:latest
           tags: ghcr.io/${{ github.repository }}/go-gateway:${{ env.HASH_TAG }}
 
-      # 2. 构建并推送 Python 模型镜像
-      - name: Build and push Python Service
-        uses: docker/build-push-action@v5
-        with:
-          context: ./python-service
-          file: ./python-service/Dockerfile
-          push: true
-          # 镜像地址：ghcr.io/你的GitHub用户名/ai-inference-gateway/python-service:latest
-          tags: ghcr.io/${{ github.repository }}/python-service:${{ env.HASH_TAG }}
+      # python-service 的镜像有意不在 CI 中构建。
+      # 它的构建上下文需要 954MB 模型权重（python-service/qwen-model/），
+      # 该目录不进版本库（见 .gitignore），checkout 后并不存在，
+      # Dockerfile 里的 COPY qwen-model 必然失败。
+      # 推理服务镜像改为本地构建 + 手工推送，避免每次 push 上传 3.4GB 镜像层。
