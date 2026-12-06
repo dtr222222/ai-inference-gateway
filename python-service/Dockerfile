@@ -14,8 +14,14 @@ COPY requirements.txt .
 # 把 pip 下载的缓存文件删除
 RUN pip install --no-cache-dir -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
-COPY . .
+# 模型权重单独一层（约 988MB）。放在源码之前，改代码时这一层可以命中缓存，
+# 不必每次重新拷贝整个模型
+COPY qwen-model ./qwen-model
 
-EXPOSE 8000
+# 业务代码放最后一层：这部分改动最频繁，缓存失效的代价最小
+COPY pb ./pb
+COPY *.py ./
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+EXPOSE 50051
+
+CMD ["python", "grpc_server.py"]

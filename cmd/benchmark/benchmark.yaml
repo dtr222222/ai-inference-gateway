@@ -1,0 +1,14 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: benchmark-job
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      containers:
+        - name: benchmark
+          image: benchmark-tool:dev.12052026
+          imagePullPolicy: IfNotPresent
+          args: ["-concurrency", "10", "-duration", "5m"]
+      restartPolicy: Never

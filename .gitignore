@@ -4,3 +4,12 @@
 __pycache__/
 .idea/
 .playground/
+
+# 模型权重（954MB），不进版本库，部署时单独挂载或构建进镜像
+python-service/qwen-model/
+
+# XPU 对照实验的独立虚拟环境（约 3GB，含 torch 2.15.0+xpu），只保留脚本和报告
+perf-lab/xpu-venv/
+
+# 本地工作区数据（会话记忆、临时分析产物）
+.workbuddy/

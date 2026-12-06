@@ -1,0 +1,25 @@
+syntax = "proto3";
+package chat;
+option go_package = "ai-inference-gateway/pb;chat";
+
+message ChatRequest {
+  string request_id = 1;
+  string prompt = 2;
+
+  reserved 3, 4;
+  reserved "max_new_tokens", "temperature";
+}
+
+message ChatResponse {
+  string request_id = 1;
+  string token = 2;
+  string error_msg = 4;
+  string finish_reason = 5;
+
+  reserved 3;
+  reserved "is_finish";
+}
+
+service ChatService {
+  rpc StreamChat (ChatRequest) returns (stream ChatResponse);
+}

@@ -6,7 +6,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func HealthHandler(isShuttingDown *atomic.Bool) gin.HandlerFunc {
+func HealthHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "OK"})
+	}
+
+}
+
+func ReadyHandler(isShuttingDown *atomic.Bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !isShuttingDown.Load() {
 			c.JSON(200, gin.H{"status": "OK"})
