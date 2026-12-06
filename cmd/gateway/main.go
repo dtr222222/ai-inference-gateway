@@ -96,7 +96,8 @@ func main() {
 
 	// 注册 metrics 路由，prometheus 会定时来抓取数据
 	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
-	router.GET("/healthz", h.HealthHandler(&isShuttingDown))
+	router.GET("/healthz", h.HealthHandler())
+	router.GET("/readyz", h.ReadyHandler(&isShuttingDown))
 	// graceful shutdown
 	srv := &http.Server{
 		// 这个地方真正决定了开放哪个端口
@@ -111,7 +112,6 @@ func main() {
 		}
 	}()
 
-	// Block until SIGINT is received.
 	<-ctx.Done()
 	isShuttingDown.Store(true)
 	time.Sleep(5 * time.Second)
@@ -124,8 +124,7 @@ func main() {
 
 	slog.Info("shutting down gracefully, press Ctrl+C again to force")
 
-	// Give in-flight requests up to 5 seconds to finish.
-	shutdownHttpCtx, cancelHttp := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownHttpCtx, cancelHttp := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancelHttp()
 	if err := srv.Shutdown(shutdownHttpCtx); err != nil {
 		slog.Info("server forced to shutdown", "error", err)

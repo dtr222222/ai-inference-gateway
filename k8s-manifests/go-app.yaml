@@ -12,9 +12,10 @@ spec:
       labels:
         app: go-app
     spec:
+      terminationGracePeriodSeconds: 40
       containers:
         - name: go-container
-          image: ai-gateway-go:dev.12052020
+          image: ai-gateway-go:dev.12062242
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
@@ -46,7 +47,7 @@ spec:
             failureThreshold: 5
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /readyz
               port: 8080
             initialDelaySeconds: 5
             periodSeconds: 5
