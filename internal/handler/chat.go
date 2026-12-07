@@ -19,27 +19,33 @@ type ChatRequest struct {
 	Prompt string `json:"prompt"`
 }
 
+// ChatHandler 每一个错误客户端和服务端两端都要记录到
+// 客户端模糊，服务端详尽
+
 type ChatResponse struct {
 	Token        string `json:"token"`
 	FinishReason string `json:"finish_reason"`
 }
-
-// ChatHandler 每一个错误客户端和服务端两端都要记录到
-// 客户端模糊，服务端详尽
 
 type ChatErrorFrame struct {
 	Err   string `json:"error"`
 	ReqID string `json:"req_id"`
 }
 
-func PrintErrorFrame(c *gin.Context, flusher http.Flusher, msg, reqId string) {
-	// 字段全为 string，Marshal 不会失败
-	jsonData, _ := json.Marshal(ChatErrorFrame{
-		Err:   msg,
-		ReqID: reqId,
-	})
-	fmt.Fprintf(c.Writer, "event: stream_error\ndata: %s\n\n", jsonData)
-	flusher.Flush()
+type sseWriter interface {
+	io.Writer
+	http.Flusher
+}
+
+func writeSSE(sw sseWriter, event string, chatStruct any) {
+	// 都是字符串，jsonMarshal不会无法解析
+	jsonData, _ := json.Marshal(chatStruct)
+	if event == "" {
+		fmt.Fprintf(sw, "data: %s\n\n", jsonData)
+	} else {
+		fmt.Fprintf(sw, "event: %s\ndata: %s\n\n", event, jsonData)
+	}
+	sw.Flush()
 }
 
 func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
@@ -65,7 +71,6 @@ func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 		// 下面的是告诉浏览器和一些代理不要缓存这个流，否则可能会导致前端一直卡住，直到断联才能看到所有回复
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
-		flusher := c.Writer.(http.Flusher)
 
 		req := &chat.ChatRequest{
 			RequestId: ReqID,
@@ -86,7 +91,7 @@ func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 			// 判断回复是否结束
 			if err == io.EOF {
 				slog.Error("io eof", "error", err, "id", ReqID)
-				PrintErrorFrame(c, flusher, "internal", ReqID)
+				writeSSE(c.Writer, "stream_error", ChatErrorFrame{"internal", ReqID})
 				break
 			}
 
@@ -101,7 +106,7 @@ func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 			if err != nil {
 				// 这个得 slog 错误
 				slog.Error("something goes wrong", "id", ReqID, "error", err)
-				PrintErrorFrame(c, flusher, "internal", ReqID)
+				writeSSE(c.Writer, "stream_error", ChatErrorFrame{"internal", ReqID})
 				break
 			}
 
@@ -111,17 +116,7 @@ func ChatHandler(client chat.ChatServiceClient) gin.HandlerFunc {
 				FinishReason: response.FinishReason,
 			}
 
-			// 通道、复杂类型以及函数的值无法被编码到 JSON 中。尝试将这些值编码会导致 Marshal 抛出 UnsupportedTypeError 错误。
-			jsonData, err := json.Marshal(chatResp)
-			if err != nil {
-				slog.Error("failed to marshal", "error", err)
-				break
-			}
-
-			// byte 数组可以直接被 Sprintf 打印
-			// 把消息推到前端
-			fmt.Fprintf(c.Writer, "data: %s\n\n", jsonData)
-			flusher.Flush()
+			writeSSE(c.Writer, "", chatResp)
 
 			// finish_reason 非空代表这一帧是结束帧：stop(自然结束) / length(被 max_new_tokens 截断)
 			if response.FinishReason != "" {
